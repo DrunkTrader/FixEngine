@@ -244,10 +244,11 @@ add_test(
 #   body_length      BodyLength / duplicate-tag validation, error positions
 #   formatter        human-readable output
 #   engine_recovery  engine keeps working after an unparseable message
+#   no_alloc         parsing path makes zero heap allocations (counts operator new)
 #   tcp_server       end-to-end over real loopback sockets
 # ---------------------------------------------------------------------------
 
-foreach(name body_length formatter engine_recovery tcp_server)
+foreach(name body_length formatter engine_recovery no_alloc tcp_server)
 
     add_executable(floofix_${name}_tests ${name}_test.cpp)
 

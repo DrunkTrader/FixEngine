@@ -353,28 +353,59 @@ This gives the application explicit upper bounds for:
 The current implementation favors predictable memory behavior over
 unbounded dynamic containers.
 
+This is checked, not just intended: `tests/no_alloc_test.cpp` replaces the
+global `operator new`, counts every call, and asserts zero allocations while the
+engine frames, tokenizes, parses and validates messages. That covers a single
+message, messages split into single-byte reads, several messages in one read, a
+framed-but-unparseable message, and the validator's error path. The test also
+checks that the counter itself detects an allocation, so it cannot pass
+vacuously. The `Formatter` (display strings) and `TcpServer` (threads and
+receive buffers) are outside this claim and do allocate.
+
+`Tokenizer::tokenize`, `Validator::validate`, `FixEngine::feed` and
+`FixEngine::process` are `noexcept`, so the normal path throws nothing.
+
 ---
 
 # Performance
 
 FlooFIX contains dedicated benchmarks for the core data structures.
 
-Example benchmark results from the development environment:
+Measured on this repository with the `floofix_storage_bench` target, five
+consecutive runs, reported as median (min-max):
 
 ```text
-FixMessage construction       ~2.23 ns/op
-push 12 FIX fields            ~2.28 ns/op
-iterate 12 FIX fields         ~8.58 ns/op
-find tag 55                   ~7.42 ns/op
-get tag 55                    ~7.34 ns/op
-construct 1 field             ~2.08 ns/op
-construct 4 fields            ~1.87 ns/op
-construct 8 fields            ~1.88 ns/op
-construct 12 fields           ~1.88 ns/op
+Environment: Intel Core i5-12450H, Windows 11
+Compiler:    MSYS2 GCC 15.1.0, CMake Release (-O3)
 ```
 
+| benchmark              | median ns/op | range (ns/op) |
+|------------------------|-------------:|--------------:|
+| FixMessage construction |         1.29 |     1.16-1.36 |
+| push 12 FIX fields      |         1.69 |     1.55-1.98 |
+| iterate 12 FIX fields   |         4.30 |     3.78-4.71 |
+| find tag 55             |         2.60 |     2.46-3.27 |
+| get tag 55              |         2.53 |     2.40-2.71 |
+| construct 1 field       |         1.88 |     1.55-1.94 |
+| construct 4 fields      |         1.62 |     1.49-1.78 |
+| construct 8 fields      |         1.64 |     1.56-1.74 |
+| construct 12 fields     |         1.78 |     1.62-1.82 |
+
+An earlier run on a different machine and compiler measured message
+construction at about 2.2 ns, tag lookup at about 7.4 ns, and iterating 12
+fields at about 8.6 ns.
+
 These numbers are machine-dependent and are provided only as development
-measurements, not performance guarantees.
+measurements, not performance guarantees. A micro-benchmark of a hot loop over
+an in-cache message says little about end-to-end throughput.
+
+Reproduce:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFLOOFIX_BUILD_BENCHMARKS=ON
+cmake --build build -j
+./build/benchmarks/floofix_storage_bench
+```
 
 Run the benchmarks yourself before making performance comparisons.
 
@@ -419,6 +450,7 @@ FlooFIX/
 │   ├── ingestion_test.cpp
 │   ├── fix_engine_test.cpp
 │   ├── engine_recovery_test.cpp
+│   ├── no_alloc_test.cpp
 │   ├── formatter_test.cpp
 │   └── tcp_server_test.cpp
 │
@@ -497,7 +529,7 @@ ctest --test-dir build --output-on-failure
 Current test suite:
 
 ```text
-11 test targets
+12 test targets
 ```
 
 The suite covers:
@@ -511,6 +543,7 @@ The suite covers:
 * incremental ingestion
 * FixEngine integration
 * FixEngine recovery after a framed message that fails to parse
+* zero heap allocations on the parsing path (counts `operator new`)
 * formatter output
 * the TCP server end to end over loopback sockets (split reads, several
   messages per read, bad checksums, garbage input, connection limit, shutdown)
