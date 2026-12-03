@@ -257,10 +257,11 @@ void test_multiple_messages() {
         message1.size()
     );
 
-    // Second message must remain buffered.
+    // Until consume() is called, the first message is still buffered
+    // alongside the second.
     assert(
         engine.buffered_bytes() ==
-        message2.size()
+        message1.size() + message2.size()
     );
 
     engine.consume();

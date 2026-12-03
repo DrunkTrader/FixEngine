@@ -36,21 +36,22 @@ EngineResult FixEngine::decode(
         .ingestion = ingestion
     };
 
-    // Convert string_view to string for parser
-    std::string message_str{ingestion.message};
-    result.message = parser_.parse(message_str);
+    // The framed message occupies the buffer whether or not it parses, so
+    // record its size first. Otherwise consume() would do nothing after a
+    // parse failure and process() would keep returning the same message.
+    current_message_size_ = ingestion.consumed;
 
-    if (result.message.empty()) {
+    result.parsed = parser_.parse(ingestion.message);
+
+    if (!result.parsed.ok()) {
         return result;
     }
 
     result.validation =
         validator_.validate(
-            message_str,
-            result.message
+            ingestion.message,
+            result.parsed.message
         );
-
-    current_message_size_ = ingestion.consumed;
 
     return result;
 }

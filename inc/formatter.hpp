@@ -1,43 +1,55 @@
 #pragma once
 
 #include <string>
-#include <sstream>
-#include <iomanip>
+#include <string_view>
+
 #include "storage.hpp"
 #include "validator.hpp"
 
 namespace fix {
 
-    struct FormattedMessage {
-        std::string header;
-        std::string body;
-        std::string trailer;
-        std::string summary;
-    };
+// Human-readable rendering of FIX messages and validation results, for
+// logging and debugging. This is not part of the parsing hot path: it
+// allocates freely and is meant to be called off the critical path.
 
-    class Formatter {
-    public:
-        Formatter() = default;
-        ~Formatter() = default;
+struct FormattedMessage {
+    std::string header;
+    std::string body;
+    std::string trailer;
+    std::string summary;
+};
 
-        // Format a parsed FIX message for display/debugging
-        FormattedMessage format(const FixMessage& message) const;
+class Formatter {
+public:
+    using Result = ValidationResult<Validator::max_errors>;
 
-        // Format validation results with enhanced error reporting
-        std::string formatValidationResult(const ValidationResult& result, 
-                                           const std::string& raw_message = "") const;
+    // Fields are listed in wire order, split into header, body and trailer.
+    [[nodiscard]] FormattedMessage format(
+        const FixMessage<>& message) const;
 
-        // Format a message with field details (tag, name, value, type)
-        std::string formatDetailed(const FixMessage& message) const;
+    [[nodiscard]] std::string formatValidationResult(
+        const Result& result,
+        std::string_view raw_message = {}) const;
 
-        // Convert message to human-readable string
-        std::string toReadableString(const FixMessage& message) const;
+    // Table of tag, name, type and value.
+    [[nodiscard]] std::string formatDetailed(
+        const FixMessage<>& message) const;
 
-    private:
-        std::string getTagName(int tag) const;
-        std::string getTagType(int tag) const;
-        bool isHeaderTag(int tag) const;
-        bool isTrailerTag(int tag) const;
-    };
+    // Single line: "8=FIX.4.4|9=65|35=A|...".
+    [[nodiscard]] std::string toReadableString(
+        const FixMessage<>& message) const;
 
-}
+    // Lookups. Unknown values return "Unknown". The tag table covers the
+    // common FIX 4.2/4.4 session and order fields, not the whole dictionary.
+    [[nodiscard]] static std::string_view tagName(Tag tag) noexcept;
+    [[nodiscard]] static std::string_view tagType(Tag tag) noexcept;
+    [[nodiscard]] static std::string_view messageTypeName(
+        std::string_view msg_type) noexcept;
+    [[nodiscard]] static std::string_view errorText(
+        ValidationErrorCode code) noexcept;
+
+    [[nodiscard]] static bool isHeaderTag(Tag tag) noexcept;
+    [[nodiscard]] static bool isTrailerTag(Tag tag) noexcept;
+};
+
+} // namespace fix

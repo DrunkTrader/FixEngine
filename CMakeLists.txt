@@ -47,6 +47,21 @@ target_compile_features(floofix
 )
 
 # ---------------------------------------------------------------------------
+# Threads and sockets (used by the TCP server)
+# ---------------------------------------------------------------------------
+
+find_package(Threads REQUIRED)
+
+target_link_libraries(floofix
+    PUBLIC
+        Threads::Threads
+)
+
+if(WIN32)
+    target_link_libraries(floofix PUBLIC ws2_32)
+endif()
+
+# ---------------------------------------------------------------------------
 # Warnings
 # ---------------------------------------------------------------------------
 

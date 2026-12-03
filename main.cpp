@@ -1,120 +1,195 @@
+// floofix_demo
+//
+//   floofix_demo              parse and validate a few sample messages
+//   floofix_demo serve [port] run a FIX TCP server and print what arrives
+//
+// The sample messages are built with a correctly measured BodyLength and
+// CheckSum, then deliberately broken in different ways.
+
+#include <cstdint>
+#include <cstdlib>
 #include <iostream>
-#include <sstream>
-#include <unordered_map>
+#include <mutex>
 #include <string>
-#include <thread>
-#include <chrono>
-#include "inc/parser.hpp"
-#include "inc/validator.hpp"
-#include "inc/formatter.hpp"
-#include "inc/tcp_server.hpp"
+#include <string_view>
 
-void demonstrateEnhancedFeatures() {
-    std::cout << "=== Enhanced FIX Parser Demo ===\n\n";
+#include "formatter.hpp"
+#include "parser.hpp"
+#include "tcp_server.hpp"
+#include "validator.hpp"
 
-    fix::Formatter formatter;
-    fix::Validator validator;
+namespace {
 
-    // Test 1: Valid message with correct body length and checksum
-    std::cout << "Test 1: Valid FIX Message\n";
-    std::cout << "--------------------------\n";
-    // Body: from tag 35 to before tag 10 (SOH delimited, excluding final delimiter)
-    // 35=D\x0149=SENDER\x0156=TARGET\x0134=2\x0152=20240528-09:20:52\x0111=ORDERID\x0155=MSFT\x0154=1\x0138=1000\x0140=2\x0144=150.5
-    // Full msg up to 10=: 8=FIX.4.2\x019=96\x0135=D\x0149=SENDER\x0156=TARGET\x0134=2\x0152=20240528-09:20:52\x0111=ORDERID\x0155=MSFT\x0154=1\x0138=1000\x0140=2\x0144=150.5\x0110=
-    // Length = 96 bytes, Checksum = 143
-    std::string valid_msg = "8=FIX.4.2|9=96|35=D|49=SENDER|56=TARGET|34=2|52=20240528-09:20:52|11=ORDERID|55=MSFT|54=1|38=1000|40=2|44=150.5|10=143|";
-    
-    auto parse_result = validator.validateWithParse(valid_msg);
-    
-    auto formatted = formatter.format(parse_result.message);
-    std::cout << formatted.summary;
-    std::cout << formatter.formatDetailed(parse_result.message);
-    std::cout << formatter.formatValidationResult(parse_result.validation, valid_msg);
-    std::cout << "\n";
+constexpr char SOH = '\x01';
 
-    // Test 2: Message with duplicate tags
-    std::cout << "Test 2: Message with Duplicate Tags\n";
-    std::cout << "------------------------------------\n";
-    std::string duplicate_msg = "8=FIX.4.2|9=95|35=D|49=SENDER|56=TARGET|34=2|52=20240528-09:20:52|11=ORDERID|55=MSFT|55=AAPL|54=1|38=1000|40=2|10=058|";
-    
-    auto dup_result = validator.validateWithParse(duplicate_msg);
-    std::cout << formatter.formatValidationResult(dup_result.validation, duplicate_msg);
-    if (dup_result.has_duplicates) {
-        std::cout << "Duplicate tags found: ";
-        for (int tag : dup_result.duplicate_tags) {
-            std::cout << tag << " ";
-        }
-        std::cout << "\n\n";
+// `body` is every field from tag 35 onward, each terminated by SOH.
+[[nodiscard]] std::string frame(const std::string& body) {
+
+    std::string head = "8=FIX.4.2";
+    head += SOH;
+    head += "9=" + std::to_string(body.size());
+    head += SOH;
+    head += body;
+
+    std::uint32_t sum = 0;
+
+    for (const char ch : head) {
+        sum += static_cast<unsigned char>(ch);
     }
 
-    // Test 3: Message with incorrect body length
-    std::cout << "Test 3: Incorrect Body Length\n";
-    std::cout << "------------------------------\n";
-    std::string bad_body_msg = "8=FIX.4.2|9=999|35=D|49=SENDER|56=TARGET|34=2|52=20240528-09:20:52|11=ORDERID|55=MSFT|54=1|38=1000|40=2|44=150.5|10=045|";
-    
-    auto body_result = validator.validateWithParse(bad_body_msg);
-    std::cout << formatter.formatValidationResult(body_result.validation, bad_body_msg);
-    std::cout << "\n";
+    std::string checksum = std::to_string(sum % 256U);
+
+    while (checksum.size() < 3) {
+        checksum.insert(checksum.begin(), '0');
+    }
+
+    return head + "10=" + checksum + SOH;
 }
 
-void runTcpServer() {
-    std::cout << "=== Starting FIX TCP Server ===\n";
-    std::cout << "Server will listen on port 9876\n";
-    std::cout << "Press Ctrl+C to stop\n\n";
+[[nodiscard]] std::string new_order(std::string_view symbol) {
+
+    std::string body;
+
+    const auto add = [&body](std::string_view field) {
+        body += field;
+        body += SOH;
+    };
+
+    add("35=D");
+    add("49=SENDER");
+    add("56=TARGET");
+    add("34=2");
+    add("52=20260528-09:20:52");
+    add("11=ORDERID");
+    add("55=" + std::string(symbol));
+    add("54=1");
+    add("38=1000");
+    add("40=2");
+    add("44=150.5");
+
+    return frame(body);
+}
+
+void show(const char* title, const std::string& raw) {
+
+    const fix::Formatter formatter;
+
+    std::cout << "\n=== " << title << " ===\n";
+
+    const auto parsed = fix::Parser{}.parse(raw);
+
+    if (!parsed.ok()) {
+        std::cout << "Parse failed at byte " << parsed.error.position << '\n';
+        return;
+    }
+
+    const auto text = formatter.format(parsed.message);
+
+    std::cout << text.summary
+              << "Header:\n" << text.header
+              << "Body:\n"   << text.body
+              << "Trailer:\n" << text.trailer;
+
+    const auto validation = fix::Validator{}.validate(raw, parsed.message);
+
+    std::cout << '\n' << formatter.formatValidationResult(validation, raw);
+}
+
+int run_samples() {
+
+    const std::string good = new_order("MSFT");
+
+    show("Valid NewOrderSingle", good);
+
+    // Change one byte of a value. BodyLength is unchanged but the CheckSum
+    // no longer matches.
+    std::string corrupted = good;
+    corrupted.replace(corrupted.find("MSFT"), 4, "MSFX");
+    show("Corrupted in transit (checksum mismatch)", corrupted);
+
+    // Claim a wrong BodyLength, keeping the header otherwise intact.
+    std::string wrong_length = good;
+    wrong_length.replace(wrong_length.find("9="), 4, "9=999");
+    show("Wrong BodyLength", wrong_length);
+
+    return 0;
+}
+
+int serve(std::uint16_t port) {
 
     fix::TcpConfig config;
-    config.host = "0.0.0.0";
-    config.port = 9876;
-    config.max_connections = 10;
+    config.port = port;
 
     fix::TcpServer server(config);
 
+    std::mutex print_mutex;
+    const fix::Formatter formatter;
+
     fix::MessageCallback callbacks;
-    callbacks.on_error = [](const std::string& error) {
-        std::cerr << "[ERROR] " << error << std::endl;
+
+    callbacks.on_message = [&](const fix::EngineResult& result) {
+        std::lock_guard<std::mutex> lock(print_mutex);
+
+        std::cout << "\n--- message ---\n";
+
+        if (!result.parsed_ok()) {
+            std::cout << "Could not parse (byte "
+                      << result.parsed.error.position << ")\n";
+            return;
+        }
+
+        std::cout << formatter.formatDetailed(result.parsed.message)
+                  << formatter.formatValidationResult(
+                         result.validation, result.ingestion.message);
     };
 
-    callbacks.on_validated_result = [](const fix::ParseResult& result) {
-        if (!result.validation.ok) {
-            std::cout << "[VALIDATION FAILED] " << result.validation.errors.size() << " error(s)\n";
-        }
+    callbacks.on_error = [&](const std::string& error) {
+        std::lock_guard<std::mutex> lock(print_mutex);
+        std::cerr << "error: " << error << '\n';
     };
 
     server.setCallbacks(callbacks);
 
     if (!server.start()) {
-        std::cerr << "Failed to start server\n";
-        return;
+        std::cerr << "Could not start the server on port " << port << '\n';
+        return 1;
     }
 
-    // Run server until interrupted
-    while (server.isRunning()) {
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        
-        // Print stats every 10 seconds
-        static int counter = 0;
-        if (++counter % 10 == 0) {
-            const auto& stats = server.getStats();
-            std::cout << "\n[Stats] Messages: " << stats.messages_received 
-                      << " | Validated: " << stats.messages_validated
-                      << " | Failures: " << stats.validation_failures
-                      << " | Connections: " << stats.connections << "\n";
-        }
-    }
-}
+    std::cout << "Listening on port " << server.port()
+              << ". Press Enter to stop.\n";
 
-int main(int argc, char* argv[]) {
-    if (argc > 1 && std::string(argv[1]) == "--tcp") {
-        runTcpServer();
-    } else {
-        demonstrateEnhancedFeatures();
-        
-        std::cout << "\n=== Usage ===\n";
-        std::cout << "Run without arguments: Demo mode (shows enhanced features)\n";
-        std::cout << "Run with --tcp argument: Start TCP server on port 9876\n";
-        std::cout << "\nExample TCP client test:\n";
-        std::cout << "  echo '8=FIX.4.2|9=118|35=D|49=SENDER|56=TARGET|34=2|52=20240528-09:20:52|11=ORDERID|55=MSFT|54=1|38=1000|40=2|44=150.5|10=000|' | nc localhost 9876\n";
-    }
+    std::string line;
+    std::getline(std::cin, line);
+
+    server.stop();
+
+    const auto& stats = server.getStats();
+
+    std::cout << "\nmessages received:   " << stats.messages_received
+              << "\nparsed:              " << stats.messages_parsed
+              << "\nvalid:               " << stats.messages_validated
+              << "\nvalidation failures: " << stats.validation_failures
+              << "\nparse failures:      " << stats.parse_failures
+              << "\nbytes received:      " << stats.bytes_received << '\n';
 
     return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+
+    if (argc >= 2 && std::string_view(argv[1]) == "serve") {
+
+        const long port = argc >= 3 ? std::strtol(argv[2], nullptr, 10) : 9876;
+
+        if (port < 0 || port > 65535) {
+            std::cerr << "Port must be between 0 and 65535\n";
+            return 2;
+        }
+
+        return serve(static_cast<std::uint16_t>(port));
+    }
+
+    return run_samples();
 }

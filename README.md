@@ -214,6 +214,32 @@ conditions implemented by FlooFIX.
 
 Validation errors are represented explicitly rather than thrown as exceptions.
 
+Checks performed:
+
+* required header tags (8, 9, 35, 49, 56, 34, 52)
+* required body tags per message type (Logon, NewOrderSingle, ExecutionReport)
+* `BodyLength` (tag 9): the byte count from the byte after the SOH that ends
+  tag 9, up to and including the SOH before tag 10
+* `CheckSum` (tag 10)
+* duplicate tags
+
+Each `ValidationError` carries a code, the tag, the byte offset of the field in
+the raw message (when known), and a view of the offending value. The value view
+points into the raw message buffer, so it is only valid while that buffer is.
+
+Repeating groups are not supported, so any repeated tag is reported as
+`DuplicateTag`. The `BodyLength` and duplicate-tag checks are on by default and
+can be switched off:
+
+```cpp
+fix::Validator strict;  // defaults: both checks on
+
+fix::Validator lenient{fix::ValidatorOptions{
+    .check_body_length = false,
+    .check_duplicate_tags = false
+}};
+```
+
 Example:
 
 ```text
@@ -364,30 +390,37 @@ FlooFIX/
 ├── main.cpp
 │
 ├── inc/
-│   ├── fix_constant.hpp
+│   ├── fix_engine.hpp
+│   ├── formatter.hpp
 │   ├── ingestion.hpp
 │   ├── parser.hpp
 │   ├── storage.hpp
+│   ├── tcp_server.hpp
 │   ├── tokenizer.hpp
-│   ├── validator.hpp
-│   └── fix_engine.hpp
+│   └── validator.hpp
 │
 ├── src/
+│   ├── fix_engine.cpp
+│   ├── formatter.cpp
 │   ├── ingestion.cpp
 │   ├── parser.cpp
+│   ├── tcp_server.cpp
 │   ├── tokenizer.cpp
-│   ├── validator.cpp
-│   └── fix_engine.cpp
+│   └── validator.cpp
 │
 ├── tests/
 │   ├── CMakeLists.txt
 │   ├── tokenizer_test.cpp
 │   ├── parser_test.cpp
 │   ├── validator_test.cpp
+│   ├── body_length_test.cpp
 │   ├── storage_test.cpp
 │   ├── storage_layout_test.cpp
 │   ├── ingestion_test.cpp
-│   └── fix_engine_test.cpp
+│   ├── fix_engine_test.cpp
+│   ├── engine_recovery_test.cpp
+│   ├── formatter_test.cpp
+│   └── tcp_server_test.cpp
 │
 └── benchmarks/
     └── ...
@@ -408,6 +441,12 @@ GNU C++ 14.x
 CMake
 Linux
 ```
+
+Also built and tested on Windows with MSYS2 GCC 15.1 (MinGW Makefiles).
+
+The TCP server needs threads, and uses BSD sockets on POSIX or Winsock on
+Windows. CMake links `Threads::Threads` and, on Windows, `ws2_32`
+automatically.
 
 ---
 
@@ -458,8 +497,7 @@ ctest --test-dir build --output-on-failure
 Current test suite:
 
 ```text
-7 test targets
-100% passing
+11 test targets
 ```
 
 The suite covers:
@@ -467,10 +505,19 @@ The suite covers:
 * tokenizer behavior
 * parser behavior
 * validation
+* BodyLength and duplicate-tag validation, error positions and values
 * storage
 * storage layout
 * incremental ingestion
 * FixEngine integration
+* FixEngine recovery after a framed message that fails to parse
+* formatter output
+* the TCP server end to end over loopback sockets (split reads, several
+  messages per read, bad checksums, garbage input, connection limit, shutdown)
+
+Several tests use `assert()`. The project builds Release by default, which
+defines `NDEBUG` and would compile those assertions away, so the test targets
+are built with `-UNDEBUG` to keep them active.
 
 ---
 

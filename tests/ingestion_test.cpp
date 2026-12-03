@@ -304,7 +304,7 @@ void test_consume_partial_buffer() {
 void test_consume_more_than_buffered() {
     fix::FixIngestor<> ingestor;
 
-    ingestor.feed(as_bytes(message1));
+    static_cast<void>(ingestor.feed(as_bytes(message1)));
 
     assert(ingestor.buffered_bytes() == message1.size());
 
@@ -316,7 +316,7 @@ void test_consume_more_than_buffered() {
 void test_clear() {
     fix::FixIngestor<> ingestor;
 
-    ingestor.feed(as_bytes(message1));
+    static_cast<void>(ingestor.feed(as_bytes(message1)));
 
     assert(ingestor.buffered_bytes() == message1.size());
 

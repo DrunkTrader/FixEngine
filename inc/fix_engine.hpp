@@ -6,25 +6,24 @@
 #include "ingestion.hpp"
 #include "parser.hpp"
 #include "validator.hpp"
-#include "storage.hpp"
 
 namespace fix {
 
 struct EngineResult {
     IngestionResult ingestion{};
-    FixMessage message{};
-    ValidationResult validation{};
+    TokenizerResult parsed{};
+    ValidationResult<Validator::max_errors> validation{};
 
     [[nodiscard]] constexpr bool ready() const noexcept {
         return ingestion.ready();
     }
 
     [[nodiscard]] constexpr bool parsed_ok() const noexcept {
-        return ready() && !message.empty();
+        return ready() && parsed.ok();
     }
 
     [[nodiscard]] constexpr bool valid() const noexcept {
-        return parsed_ok() && validation.ok;
+        return parsed_ok() && validation.ok();
     }
 
     [[nodiscard]] constexpr bool need_more_data() const noexcept {

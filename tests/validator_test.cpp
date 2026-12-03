@@ -10,6 +10,13 @@ namespace {
 
 int failures = 0;
 
+// These fixtures use placeholder BodyLength (9=0) values and test other rules,
+// so they disable the BodyLength check. Body-length behaviour has its own
+// tests in body_length_test.cpp with correctly measured messages.
+constexpr fix::ValidatorOptions structural_only{
+    .check_body_length = false
+};
+
 void check(
     bool condition,
     const char* expression,
@@ -79,7 +86,7 @@ void test_valid_logon() {
         "10=139\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -117,7 +124,7 @@ void test_valid_new_order() {
         "10=211\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -153,7 +160,7 @@ void test_missing_begin_string() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -202,7 +209,7 @@ void test_missing_body_length() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -240,7 +247,7 @@ void test_missing_msg_type() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -283,7 +290,7 @@ void test_missing_sender_comp_id() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -326,7 +333,7 @@ void test_missing_target_comp_id() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -369,7 +376,7 @@ void test_missing_sequence_number() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -412,7 +419,7 @@ void test_missing_sending_time() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -451,7 +458,7 @@ void test_unknown_message_type() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -491,7 +498,7 @@ void test_missing_logon_body_tag() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -534,7 +541,7 @@ void test_missing_new_order_body_tag() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -577,7 +584,7 @@ void test_missing_checksum() {
         "40=2\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -621,7 +628,7 @@ void test_invalid_checksum_value() {
         "10=ABC\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -665,7 +672,7 @@ void test_checksum_out_of_range() {
         "10=999\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -709,7 +716,7 @@ void test_checksum_mismatch() {
         "10=000\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -753,7 +760,7 @@ void test_three_digit_checksum() {
         "10=211\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -778,7 +785,7 @@ void test_error_count_is_bounded() {
         "35=D\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -805,7 +812,7 @@ void test_result_contains_no_dynamic_error_strings() {
         "35=Z\x01";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);
@@ -848,7 +855,7 @@ void test_pipe_message_is_not_valid_wire_message() {
         "10=000|";
 
     const fix::Parser parser;
-    const fix::Validator validator;
+    const fix::Validator validator{structural_only};
 
     const auto parsed =
         parser.parse(raw);

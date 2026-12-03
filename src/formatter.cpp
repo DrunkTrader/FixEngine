@@ -1,454 +1,321 @@
 #include "formatter.hpp"
-#include <map>
-#include <algorithm>
+
+#include <array>
+#include <iomanip>
+#include <sstream>
 
 namespace fix {
 
-    FormattedMessage Formatter::format(const FixMessage& message) const {
-        FormattedMessage formatted;
-        std::ostringstream header_oss, body_oss, trailer_oss;
+namespace {
 
-        // Sort tags for consistent output
-        std::vector<std::pair<int, std::string>> sorted_fields(message.begin(), message.end());
-        std::sort(sorted_fields.begin(), sorted_fields.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
+struct TagInfo {
+    Tag tag;
+    std::string_view name;
+    std::string_view type;
+};
 
-        for (const auto& [tag, value] : sorted_fields) {
-            std::string line = "  Tag " + std::to_string(tag) + " (" + getTagName(tag) + "): " + value + "\n";
-            
-            if (isHeaderTag(tag)) {
-                header_oss << line;
-            } else if (isTrailerTag(tag)) {
-                trailer_oss << line;
-            } else {
-                body_oss << line;
-            }
+// Deliberately limited to fields whose names and types are certain for
+// FIX 4.2/4.4. An unlisted tag prints as "Unknown" rather than risk a
+// wrong name.
+inline constexpr std::array<TagInfo, 46> tag_table{{
+    {1,   "Account",          "String"},
+    {6,   "AvgPx",            "Price"},
+    {8,   "BeginString",      "String"},
+    {9,   "BodyLength",       "int"},
+    {10,  "CheckSum",         "String"},
+    {11,  "ClOrdID",          "String"},
+    {14,  "CumQty",           "Qty"},
+    {15,  "Currency",         "String"},
+    {17,  "ExecID",           "String"},
+    {21,  "HandlInst",        "char"},
+    {31,  "LastPx",           "Price"},
+    {32,  "LastQty",          "Qty"},
+    {34,  "MsgSeqNum",        "int"},
+    {35,  "MsgType",          "String"},
+    {37,  "OrderID",          "String"},
+    {38,  "OrderQty",         "Qty"},
+    {39,  "OrdStatus",        "char"},
+    {40,  "OrdType",          "char"},
+    {41,  "OrigClOrdID",      "String"},
+    {43,  "PossDupFlag",      "Boolean"},
+    {44,  "Price",            "Price"},
+    {45,  "RefSeqNum",        "int"},
+    {49,  "SenderCompID",     "String"},
+    {50,  "SenderSubID",      "String"},
+    {52,  "SendingTime",      "UTCTimestamp"},
+    {54,  "Side",             "char"},
+    {55,  "Symbol",           "String"},
+    {56,  "TargetCompID",     "String"},
+    {57,  "TargetSubID",      "String"},
+    {58,  "Text",             "String"},
+    {59,  "TimeInForce",      "char"},
+    {60,  "TransactTime",     "UTCTimestamp"},
+    {97,  "PossResend",       "Boolean"},
+    {98,  "EncryptMethod",    "int"},
+    {99,  "StopPx",           "Price"},
+    {108, "HeartBtInt",       "int"},
+    {112, "TestReqID",        "String"},
+    {115, "OnBehalfOfCompID", "String"},
+    {122, "OrigSendingTime",  "UTCTimestamp"},
+    {123, "GapFillFlag",      "Boolean"},
+    {128, "DeliverToCompID",  "String"},
+    {141, "ResetSeqNumFlag",  "Boolean"},
+    {150, "ExecType",         "char"},
+    {151, "LeavesQty",        "Qty"},
+    {89,  "Signature",        "data"},
+    {93,  "SignatureLength",  "int"},
+}};
+
+[[nodiscard]] const TagInfo* find_tag(Tag tag) noexcept {
+    for (const auto& info : tag_table) {
+        if (info.tag == tag) {
+            return &info;
         }
-
-        formatted.header = header_oss.str();
-        formatted.body = body_oss.str();
-        formatted.trailer = trailer_oss.str();
-        
-        std::ostringstream summary_oss;
-        summary_oss << "FIX Message Summary:\n";
-        summary_oss << "  Total fields: " << message.size() << "\n";
-        
-        auto begin_it = message.find(8);
-        if (begin_it != message.end()) {
-            summary_oss << "  BeginString: " << begin_it->second << "\n";
-        }
-        
-        auto msg_type_it = message.find(35);
-        if (msg_type_it != message.end()) {
-            std::string msg_type_name;
-            try {
-                int msg_type_int = std::stoi(msg_type_it->second);
-                msg_type_name = getTagName(msg_type_int);
-            } catch (...) {
-                msg_type_name = msg_type_it->second;
-            }
-            summary_oss << "  MsgType: " << msg_type_it->second << " (" << msg_type_name << ")\n";
-        }
-
-        formatted.summary = summary_oss.str();
-        return formatted;
     }
-
-    std::string Formatter::formatValidationResult(const ValidationResult& result, 
-                                                   const std::string& raw_message) const {
-        std::ostringstream oss;
-        
-        if (result.ok) {
-            oss << "✓ Validation PASSED\n";
-        } else {
-            oss << "✗ Validation FAILED\n";
-            oss << "  Errors (" << result.errors.size() << "):\n";
-            for (std::size_t i = 0; i < result.errors.size(); ++i) {
-                oss << "    [" << (i + 1) << "] Tag " << result.errors[i].tag 
-                    << ": " << result.errors[i].message << "\n";
-            }
-        }
-
-        if (!raw_message.empty()) {
-            oss << "\nRaw message length: " << raw_message.size() << " bytes\n";
-        }
-
-        return oss.str();
-    }
-
-    std::string Formatter::formatDetailed(const FixMessage& message) const {
-        std::ostringstream oss;
-        oss << "=== Detailed FIX Message ===\n\n";
-
-        std::vector<std::pair<int, std::string>> sorted_fields(message.begin(), message.end());
-        std::sort(sorted_fields.begin(), sorted_fields.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-
-        oss << std::left << std::setw(6) << "Tag" 
-            << std::setw(25) << "Name" 
-            << std::setw(12) << "Type"
-            << "Value\n";
-        oss << std::string(70, '-') << "\n";
-
-        for (const auto& [tag, value] : sorted_fields) {
-            oss << std::left << std::setw(6) << tag
-                << std::setw(25) << getTagName(tag)
-                << std::setw(12) << getTagType(tag)
-                << value << "\n";
-        }
-
-        return oss.str();
-    }
-
-    std::string Formatter::toReadableString(const FixMessage& message) const {
-        std::ostringstream oss;
-        
-        std::vector<std::pair<int, std::string>> sorted_fields(message.begin(), message.end());
-        std::sort(sorted_fields.begin(), sorted_fields.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
-
-        for (const auto& [tag, value] : sorted_fields) {
-            if (&sorted_fields.front() != &*sorted_fields.begin()) {
-                oss << "|";
-            }
-            oss << tag << "=" << value;
-        }
-
-        return oss.str();
-    }
-
-    std::string Formatter::getTagName(int tag) const {
-        static const std::map<int, std::string> tag_names = {
-            {1, "Account"},
-            {3, "RefSeqNum"},
-            {4, "RefSenderCompID"},
-            {5, "RefTargetCompID"},
-            {6, "BrokerOfCredit"},
-            {7, "ExecID"},
-            {8, "BeginString"},
-            {9, "BodyLength"},
-            {10, "CheckSum"},
-            {11, "ClOrdID"},
-            {12, "Commission"},
-            {14, "ExecTransType"},
-            {15, "Currency"},
-            {17, "ExecID"},
-            {18, "ExecInst"},
-            {19, "ExecRefID"},
-            {20, "ExecType"},
-            {21, "HandlInst"},
-            {22, "SecurityIDSource"},
-            {26, "OrderRate"},
-            {31, "LastPx"},
-            {32, "LastQty"},
-            {33, "NoLinesOfText"},
-            {34, "MsgSeqNum"},
-            {35, "MsgType"},
-            {37, "OrderID"},
-            {38, "OrderQty"},
-            {39, "OrdStatus"},
-            {40, "OrdType"},
-            {41, "OrigClOrdID"},
-            {44, "Price"},
-            {45, "RefSeqNum"},
-            {48, "SecurityID"},
-            {49, "SenderCompID"},
-            {50, "SenderSubID"},
-            {51, "SendingDate"},
-            {52, "SendingTime"},
-            {54, "Side"},
-            {55, "Symbol"},
-            {56, "TargetCompID"},
-            {57, "TargetSubID"},
-            {58, "Text"},
-            {60, "TransactTime"},
-            {62, "ValidUntilTime"},
-            {64, "SettlDate"},
-            {67, "NoOrders"},
-            {70, "AllocID"},
-            {72, "AllocTransType"},
-            {73, "OrderListID"},
-            {75, "TradeDate"},
-            {78, "NoAllocs"},
-            {79, "AllocAccount"},
-            {80, "AllocQty"},
-            {81, "ProcessCode"},
-            {84, "CxlQty"},
-            {85, "CxlTransType"},
-            {87, "AllocStatus"},
-            {88, "AllocRejCode"},
-            {89, "Signature"},
-            {90, "SecureDataLen"},
-            {91, "SecureData"},
-            {92, "BrokerOfCredit"},
-            {93, "SignatureLength"},
-            {94, "EmailType"},
-            {95, "RawDataLength"},
-            {96, "RawData"},
-            {97, "PossResend"},
-            {98, "EncryptMethod"},
-            {99, "StopPx"},
-            {100, "ExDestination"},
-            {102, "CxlRejReason"},
-            {103, "OrdRejReason"},
-            {105, "IDSource"},
-            {106, "Issuer"},
-            {107, "SecurityDesc"},
-            {108, "HeartBtInt"},
-            {109, "ClientID"},
-            {110, "MinQty"},
-            {111, "MaxFloor"},
-            {112, "TestReqID"},
-            {113, "ReportToExch"},
-            {114, "LocateReqd"},
-            {115, "OnBehalfOfCompID"},
-            {116, "OnBehalfOfSubID"},
-            {117, "QuoteID"},
-            {118, "NetMoney"},
-            {119, "SettlCurrAmt"},
-            {120, "SettlCurrency"},
-            {121, "ForexReq"},
-            {122, "OrigSendingTime"},
-            {123, "GapFillFlag"},
-            {124, "NoExecs"},
-            {126, "ExpireTime"},
-            {127, "DKReason"},
-            {128, "DeliverToCompID"},
-            {129, "DeliverToSubID"},
-            {130, "IOINaturalFlag"},
-            {131, "QuoteReqID"},
-            {132, "BidPx"},
-            {133, "OfferPx"},
-            {134, "BidSize"},
-            {135, "OfferSize"},
-            {136, "NoMiscFees"},
-            {137, "MiscFeeAmt"},
-            {138, "MiscFeeCurr"},
-            {139, "MiscFeeType"},
-            {140, "PrevClosePx"},
-            {141, "ResetSeqNumFlag"},
-            {142, "SenderLocationID"},
-            {143, "TargetLocationID"},
-            {144, "OnBehalfOfLocationID"},
-            {145, "DeliverToLocationID"},
-            {146, "NoRelatedSym"},
-            {147, "Subject"},
-            {148, "Headline"},
-            {149, "URLLink"},
-            {150, "ExecType"},
-            {151, "LeavesQty"},
-            {152, "CumQty"},
-            {153, "AvgPx"},
-            {154, "DayOrderQty"},
-            {155, "DayCumQty"},
-            {156, "DayOrderQty2"},
-            {157, "NetGrossInd"},
-            {158, "OpenClose"},
-            {159, "Text"},
-            {160, "EncodedIssuerLen"},
-            {161, "EncodedIssuer"},
-            {162, "EncodedSecurityDescLen"},
-            {163, "EncodedSecurityDesc"},
-            {164, "EncodedSubjectLen"},
-            {165, "EncodedSubject"},
-            {166, "EncodedHeadlineLen"},
-            {167, "EncodedHeadline"},
-            {168, "EncodedTextLen"},
-            {169, "EncodedText"},
-            {170, "SettlInstID"},
-            {171, "SettlInstTransType"},
-            {172, "SettlInstRefID"},
-            {173, "SettlInstMode"},
-            {174, "SettlInstSource"},
-            {175, "SettlInstMsgID"},
-            {176, "SettlInstVersion"},
-            {177, "SettlInstOtherSrc"},
-            {178, "SettlInstGrpID"},
-            {179, "SettlInstAssignID"},
-            {180, "SettlInstEncPartyLen"},
-            {181, "SettlInstEncParty"},
-            {182, "SettlInstEncPartyRole"},
-            {183, "SettlInstEncPartyQual"},
-            {184, "SettlInstEncAltPartyLen"},
-            {185, "SettlInstEncAltParty"},
-            {186, "SettlInstEncAltPartyRole"},
-            {187, "SettlInstEncAltPartyQual"},
-            {188, "SettlInstEncInitPartyLen"},
-            {189, "SettlInstEncInitParty"},
-            {190, "SettlInstEncInitPartyRole"},
-            {191, "SettlInstEncInitPartyQual"},
-            {192, "SettlInstEncExecPartyLen"},
-            {193, "SettlInstEncExecParty"},
-            {194, "SettlInstEncExecPartyRole"},
-            {195, "SettlInstEncExecPartyQual"},
-            {196, "SettlInstEncClearPartyLen"},
-            {197, "SettlInstEncClearParty"},
-            {198, "SettlInstEncClearPartyRole"},
-            {199, "SettlInstEncClearPartyQual"},
-            {200, "MaturityMonthYear"},
-            {201, "MaturityDay"},
-            {202, "StrikePrice"},
-            {203, "CoveredOrUncovered"},
-            {204, "CustomerOrFirm"},
-            {205, "MaturityMonthYear"},
-            {206, "OptAttribute"},
-            {207, "SecurityExchange"},
-            {208, "NotifyBrokerOfCredit"},
-            {209, "AllocHandlInst"},
-            {210, "MaxShow"},
-            {211, "PegDifference"},
-            {212, "XmlDataLen"},
-            {213, "XmlData"},
-            {214, "SettlDetails"},
-            {215, "TradingSessionID"},
-            {216, "TradingSessionSubID"},
-            {217, "TierCode"},
-            {218, "PriceUnitOfMeasure"},
-            {219, "QuantityUnitOfMeasure"},
-            {220, "MaturityDate"},
-            {221, "PutOrCall"},
-            {222, "StrikeCurrency"},
-            {223, "CouponRate"},
-            {224, "SecurityExchange"},
-            {225, "PositionLimit"},
-            {226, "NTPositionLimit"},
-            {227, "Issuer"},
-            {228, "EncodedIssuerLen"},
-            {229, "EncodedIssuer"},
-            {230, "SecurityDesc"},
-            {231, "EncodedSecurityDescLen"},
-            {232, "EncodedSecurityDesc"},
-            {233, "Pool"},
-            {234, "ContractSettlMonth"},
-            {235, "CPProgram"},
-            {236, "CPReg"},
-            {237, "SecurityType"},
-            {238, "StrikeCurrency"},
-            {239, "NoSecurityEvents"},
-            {240, "SecurityEvent"},
-            {241, "SecurityEventDate"},
-            {242, "SecurityEventType"},
-            {243, "SecurityEventVenue"},
-            {244, "DatedDate"},
-            {245, "InterestAccrualDate"},
-            {246, "UnderlyingSymbol"},
-            {247, "UnderlyingSecurityID"},
-            {248, "UnderlyingProduct"},
-            {249, "UnderlyingCFICode"},
-            {250, "UnderlyingCountryOfIssue"},
-            {251, "UnderlyingMaturityDate"},
-            {252, "UnderlyingStrikePrice"},
-            {253, "UnderlyingOptAttribute"},
-            {254, "UnderlyingSecurityExchange"},
-            {255, "UnderlyingSecurityDesc"},
-            {256, "RatioQty"},
-            {257, "SideValue1"},
-            {258, "SideValue2"},
-            {259, "RoundLot"},
-            {260, "TradeCondition"},
-            {261, "ContraTradeTime"},
-            {262, "ContraTradeQty"},
-            {263, "LiquidityNumSecurities"},
-            {264, "MarketSegmentID"},
-            {265, "MarketID"},
-            {266, "PriceType"},
-            {267, "YieldType"},
-            {268, "Yield"},
-            {269, "TradSesReqID"},
-            {270, "TradingSessionID"},
-            {271, "TradingSessionSubID"},
-            {272, "Contrast"},
-            {273, "Color"},
-            {274, "TickDirection"},
-            {275, "ChangeInPrice"},
-            {276, "MatchType"},
-            {277, "TradeID"},
-            {278, "ParentOrderID"},
-            {279, "TradeRequestID"},
-            {280, "TradeRequestType"},
-            {281, "PreviouslyReported"},
-            {282, "PrimaryTrdType"},
-            {283, "TradeOriginationDate"},
-            {284, "ExecType"},
-            {285, "TradeVolume"},
-            {286, "TradeCondition"},
-            {287, "LastMkt"},
-            {288, "TradeDate"},
-            {289, "SettlDate"},
-            {290, "MatchStatus"},
-            {291, "Rejected"},
-            {292, "TradeRequestResult"},
-            {293, "TradeRequestStatus"},
-            {294, "TradeReportID"},
-            {295, "TradeReportRefID"},
-            {296, "SecondaryTradeReportID"},
-            {297, "TradeReportType"},
-            {298, "TradeReportTransType"},
-            {299, "TradeHandlingInstr"},
-            {300, "TransferReason"}
-        };
-
-        auto it = tag_names.find(tag);
-        return (it != tag_names.end()) ? it->second : "Unknown";
-    }
-
-    std::string Formatter::getTagType(int tag) const {
-        // Common FIX data types by tag ranges and specific tags
-        if (tag == 8 || tag == 35 || tag == 49 || tag == 56 || tag == 11 || 
-            tag == 55 || tag == 17 || tag == 37 || tag == 109 || tag == 115) {
-            return "String";
-        }
-        if (tag == 9 || tag == 34 || tag == 38 || tag == 151 || tag == 152 || 
-            tag == 108 || tag == 134 || tag == 135) {
-            return "int";
-        }
-        if (tag == 44 || tag == 99 || tag == 132 || tag == 133 || tag == 153 || 
-            tag == 202 || tag == 31 || tag == 32) {
-            return "Price";
-        }
-        if (tag == 52 || tag == 60 || tag == 75 || tag == 200 || tag == 220) {
-            return "Timestamp";
-        }
-        if (tag == 54 || tag == 40 || tag == 39 || tag == 150 || tag == 201 || 
-            tag == 203 || tag == 121 || tag == 97) {
-            return "char";
-        }
-        if (tag == 10) {
-            return "Checksum";
-        }
-        return "String";
-    }
-
-    bool Formatter::isHeaderTag(int tag) const {
-        // Standard FIX header tags
-        static const std::set<int> header_tags = {
-            8,   // BeginString
-            9,   // BodyLength
-            35,  // MsgType
-            49,  // SenderCompID
-            56,  // TargetCompID
-            115, // OnBehalfOfCompID
-            128, // DeliverToCompID
-            34,  // MsgSeqNum
-            52,  // SendingTime
-            97,  // PossResend
-            98   // EncryptMethod
-        };
-        return header_tags.count(tag) > 0;
-    }
-
-    bool Formatter::isTrailerTag(int tag) const {
-        // Standard FIX trailer tags
-        static const std::set<int> trailer_tags = {
-            10,  // CheckSum
-            89,  // Signature
-            90,  // SecureDataLen
-            91,  // SecureData
-            93,  // SignatureLength
-            95,  // RawDataLength
-            96   // RawData
-        };
-        return trailer_tags.count(tag) > 0;
-    }
-
+    return nullptr;
 }
+
+[[nodiscard]] std::string field_line(const FixField& field) {
+    std::string line = "  Tag ";
+    line += std::to_string(field.tag);
+    line += " (";
+    line += Formatter::tagName(field.tag);
+    line += "): ";
+    line += field.value;
+    line += '\n';
+    return line;
+}
+
+} // namespace
+
+std::string_view Formatter::tagName(Tag tag) noexcept {
+    const auto* info = find_tag(tag);
+    return info != nullptr ? info->name : "Unknown";
+}
+
+std::string_view Formatter::tagType(Tag tag) noexcept {
+    const auto* info = find_tag(tag);
+    return info != nullptr ? info->type : "Unknown";
+}
+
+std::string_view Formatter::messageTypeName(
+    std::string_view msg_type) noexcept {
+
+    struct Entry {
+        std::string_view code;
+        std::string_view name;
+    };
+
+    static constexpr std::array<Entry, 12> names{{
+        {"0", "Heartbeat"},
+        {"1", "TestRequest"},
+        {"2", "ResendRequest"},
+        {"3", "Reject"},
+        {"4", "SequenceReset"},
+        {"5", "Logout"},
+        {"8", "ExecutionReport"},
+        {"9", "OrderCancelReject"},
+        {"A", "Logon"},
+        {"D", "NewOrderSingle"},
+        {"F", "OrderCancelRequest"},
+        {"G", "OrderCancelReplaceRequest"},
+    }};
+
+    for (const auto& entry : names) {
+        if (entry.code == msg_type) {
+            return entry.name;
+        }
+    }
+
+    return "Unknown";
+}
+
+std::string_view Formatter::errorText(ValidationErrorCode code) noexcept {
+
+    switch (code) {
+        case ValidationErrorCode::None:
+            return "No error";
+        case ValidationErrorCode::MissingBeginString:
+            return "Missing BeginString (8)";
+        case ValidationErrorCode::MissingBodyLength:
+            return "Missing BodyLength (9)";
+        case ValidationErrorCode::MissingMsgType:
+            return "Missing MsgType (35)";
+        case ValidationErrorCode::MissingSenderCompId:
+            return "Missing SenderCompID (49)";
+        case ValidationErrorCode::MissingTargetCompId:
+            return "Missing TargetCompID (56)";
+        case ValidationErrorCode::MissingMsgSeqNum:
+            return "Missing MsgSeqNum (34)";
+        case ValidationErrorCode::MissingSendingTime:
+            return "Missing SendingTime (52)";
+        case ValidationErrorCode::MissingBodyTag:
+            return "Missing a tag required for this message type";
+        case ValidationErrorCode::UnknownMessageType:
+            return "No validation rules for this MsgType";
+        case ValidationErrorCode::MissingChecksum:
+            return "Missing CheckSum (10)";
+        case ValidationErrorCode::InvalidChecksum:
+            return "CheckSum is not a number from 0 to 255";
+        case ValidationErrorCode::ChecksumMismatch:
+            return "CheckSum does not match the message bytes";
+        case ValidationErrorCode::InvalidBodyLength:
+            return "BodyLength is not a valid number";
+        case ValidationErrorCode::BodyLengthMismatch:
+            return "BodyLength does not match the message body";
+        case ValidationErrorCode::DuplicateTag:
+            return "Tag appears more than once";
+    }
+
+    return "Unknown error";
+}
+
+bool Formatter::isHeaderTag(Tag tag) noexcept {
+    switch (tag) {
+        case 8:   // BeginString
+        case 9:   // BodyLength
+        case 35:  // MsgType
+        case 34:  // MsgSeqNum
+        case 43:  // PossDupFlag
+        case 49:  // SenderCompID
+        case 50:  // SenderSubID
+        case 52:  // SendingTime
+        case 56:  // TargetCompID
+        case 57:  // TargetSubID
+        case 97:  // PossResend
+        case 115: // OnBehalfOfCompID
+        case 122: // OrigSendingTime
+        case 128: // DeliverToCompID
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool Formatter::isTrailerTag(Tag tag) noexcept {
+    return tag == 93 || tag == 89 || tag == 10;
+}
+
+FormattedMessage Formatter::format(const FixMessage<>& message) const {
+
+    FormattedMessage out;
+
+    for (const FixField& field : message) {
+        if (isHeaderTag(field.tag)) {
+            out.header += field_line(field);
+        } else if (isTrailerTag(field.tag)) {
+            out.trailer += field_line(field);
+        } else {
+            out.body += field_line(field);
+        }
+    }
+
+    out.summary = "FIX Message Summary:\n";
+    out.summary += "  Total fields: " + std::to_string(message.size()) + "\n";
+
+    if (const auto* begin = message.find(8)) {
+        out.summary += "  BeginString: ";
+        out.summary += begin->value;
+        out.summary += '\n';
+    }
+
+    if (const auto* type = message.find(35)) {
+        out.summary += "  MsgType: ";
+        out.summary += type->value;
+        out.summary += " (";
+        out.summary += messageTypeName(type->value);
+        out.summary += ")\n";
+    }
+
+    return out;
+}
+
+std::string Formatter::formatValidationResult(
+    const Result& result,
+    std::string_view raw_message) const {
+
+    std::string out;
+
+    if (result.ok()) {
+        out += "Validation PASSED\n";
+    } else {
+        out += "Validation FAILED\n";
+        out += "  Errors (" + std::to_string(result.size()) + "):\n";
+
+        std::size_t index = 1;
+
+        for (const ValidationError& error : result) {
+            out += "    [" + std::to_string(index++) + "] ";
+
+            if (error.tag != 0) {
+                out += "Tag " + std::to_string(error.tag) + ": ";
+            }
+
+            out += errorText(error.code);
+
+            if (!error.value.empty()) {
+                out += " (value '";
+                out += error.value;
+                out += "')";
+            }
+
+            if (error.position != 0) {
+                out += " at byte " + std::to_string(error.position);
+            }
+
+            out += '\n';
+        }
+    }
+
+    if (!raw_message.empty()) {
+        out += "\nRaw message length: " +
+               std::to_string(raw_message.size()) + " bytes\n";
+    }
+
+    return out;
+}
+
+std::string Formatter::formatDetailed(const FixMessage<>& message) const {
+
+    std::ostringstream out;
+
+    out << "=== Detailed FIX Message ===\n\n";
+
+    out << std::left << std::setw(6) << "Tag"
+        << std::setw(20) << "Name"
+        << std::setw(14) << "Type"
+        << "Value\n";
+
+    out << std::string(70, '-') << '\n';
+
+    for (const FixField& field : message) {
+        out << std::left << std::setw(6) << field.tag
+            << std::setw(20) << tagName(field.tag)
+            << std::setw(14) << tagType(field.tag)
+            << field.value << '\n';
+    }
+
+    return out.str();
+}
+
+std::string Formatter::toReadableString(const FixMessage<>& message) const {
+
+    std::string out;
+    bool first = true;
+
+    for (const FixField& field : message) {
+        if (!first) {
+            out += '|';
+        }
+
+        first = false;
+
+        out += std::to_string(field.tag);
+        out += '=';
+        out += field.value;
+    }
+
+    return out;
+}
+
+} // namespace fix

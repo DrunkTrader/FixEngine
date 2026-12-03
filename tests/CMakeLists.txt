@@ -1,3 +1,12 @@
+# Several tests use assert(). The project builds Release by default, which
+# defines NDEBUG and compiles every assert() away, so those tests would pass
+# without checking anything. Keep assertions on for all test targets.
+if(MSVC)
+    add_compile_options(/UNDEBUG)
+else()
+    add_compile_options(-UNDEBUG)
+endif()
+
 add_executable(floofix_tokenizer_tests
     tokenizer_test.cpp
 )
@@ -228,3 +237,35 @@ add_test(
     NAME floofix_engine_tests
     COMMAND floofix_engine_tests
 )
+
+# ---------------------------------------------------------------------------
+# Additional test targets
+#
+#   body_length      BodyLength / duplicate-tag validation, error positions
+#   formatter        human-readable output
+#   engine_recovery  engine keeps working after an unparseable message
+#   tcp_server       end-to-end over real loopback sockets
+# ---------------------------------------------------------------------------
+
+foreach(name body_length formatter engine_recovery tcp_server)
+
+    add_executable(floofix_${name}_tests ${name}_test.cpp)
+
+    target_link_libraries(floofix_${name}_tests PRIVATE floofix)
+
+    target_compile_features(floofix_${name}_tests PRIVATE cxx_std_20)
+
+    if(NOT MSVC)
+        target_compile_options(floofix_${name}_tests PRIVATE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Wshadow
+            -Wconversion
+            -Wsign-conversion
+        )
+    endif()
+
+    add_test(NAME floofix_${name}_tests COMMAND floofix_${name}_tests)
+
+endforeach()
